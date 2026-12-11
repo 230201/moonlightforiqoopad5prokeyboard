@@ -1,0 +1,4 @@
+﻿*.apk
+build/
+local.properties
+.deps/
