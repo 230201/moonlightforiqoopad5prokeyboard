@@ -72,9 +72,13 @@
     又不限制真实快滑。
 - `CursorServiceManager.kt`
   - 新增 `placeHardwareTouchpadCursor(x, y)`（绝对定位），`LocalCursorRenderer` 新增 `setCursorPosition()`；
-  - `CursorModePolicy.shouldUseLocalMode()`：检测到 vendor 触控板时**不进入本地光标模式**
-    （本机基地版不会回传光标形状，进入后会出现「主机光标被隐藏、客户端又画不出来」的隐身状态）；
-  - `shouldRenderTouchpadOverlay()` 保留实体触控板渲染分支，便于将来接回本地光标。
+  - 实体触控板走**本地光标渲染**：`CursorModePolicy.shouldUseLocalMode()` 对 vendor 触控板返回 true，
+    请求 `LI_CURSOR_MODE_LOCAL`，主机停止把光标合成进画面；实测基地版会回传光标形状，
+    画面内显示与 PC 一致的箭头（I 形/手形也会跟随），没有形状时用按画面比例放大的内置箭头；
+  - 触控板存在期间不因形状超时或空闲切回主机光标，避免双光标闪回；
+  - 系统指针在画面内隐藏（`StreamView`/`CursorView` 的 `PointerIcon` 设为透明），黑边里仍显示系统箭头；
+  - 黑边里的 hover 由 Activity 接收（坐标空间在窗口与 StreamView 之间切换），重定位校验改用 raw 坐标，
+    黑边里跳过一致性校验，位移继续计入光标。`CursorView` 增加兜底箭头尺寸设置。
 
 ### 3.4 参数表
 
@@ -97,6 +101,9 @@
   （本机 StreamView 已等于视频矩形，收益有限），暂未实施。
 - 左右滑（横向滚动）只在支持横向滚动的内容里可验证：Excel/表格、图片查看器放大后、
   横向很宽的网页等。
+- **黑边（画面外的留白）里两个光标的位置基准不同**：黑边里显示的是 Android 系统指针（按设备绝对坐标），
+  PC 光标则是相对位移累积，两者移动量一致但绝对位置有偏移；黑边里的左右移动会计入 PC 光标，
+  但回到画面时 PC 光标位置与系统指针位置不一致。后续改为整屏由客户端统一绘制光标。
 
 ---
 
