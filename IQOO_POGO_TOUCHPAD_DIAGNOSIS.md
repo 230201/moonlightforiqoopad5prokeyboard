@@ -272,7 +272,6 @@ fun isVendorTouchpadEvent(event) = event.source == 0x3002 && isVendorTouchpadDev
 3. 若事件根本没到 App，则是框架在该模式下切换了上报通道，需要在 `onCapturedPointer` 一侧也接住。
 
 ### 问题 3（已知，暂不处理）：光标在画面上下边缘时点击，跳约 161px
-
 **成因**：触摸流坐标系比悬停流整体大 161px（等于 `StreamView` 上偏移）。点按时框架把虚拟指针
 挪到触点再挪回，边缘处这个方向固定、幅度固定，最容易看见。
 
@@ -281,6 +280,22 @@ fun isVendorTouchpadEvent(event) = event.source == 0x3002 && isVendorTouchpadDev
 
 ---
 
+### 补充：水平滚动（横向滚轮）实测结论
+
+客户端**确实在发送**横向滚轮包。一次双指横滑的实测数据：
+
+```
+累计位移 dx = -1344 px
+累计单位 units = 940 （≈ 7.8 格，1 格 = 120）
+dy 全程在 ±5px 以内
+```
+
+链路完整：`sendVendorScroll()` → `TouchpadScrollScaler` → `sendMouseHighResHScroll()`
+→ `Moonlight.sendMouseHighResHScroll()` → `LiSendHighResHScrollEvent()`（协议里有 `SS_HSCROLL_MAGIC`）。
+
+但在 **墨刀画布** 与 **Excel** 中双指横滑无任何反应，而 **Shift + 上下滑** 可以正常左右滚动。
+结论：**主机侧或应用侧不消费横向滚轮包**，与客户端无关，因此维持现状；
+横向滚动统一使用 Windows 的等价操作 `Shift + 上下滑`。
 ## 五、已经排除的假设（避免重复劳动）
 
 | 假设 | 结论 |
