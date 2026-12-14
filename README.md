@@ -27,14 +27,15 @@
 
 ## 功能
 
-| 操作 | 行为 |
+| 手势 | 功能 |
 | --- | --- |
-| 单指移动 | 光标移动（主机绝对定位，无指针加速，快慢一致） |
-| 双指上下滑 | 垂直滚动（高分辨率滚轮，方向与本体一致） |
-| 双指左右滑 | 水平滚动（Excel / 图片查看器 / 横向网页等场景可见） |
-| 单指轻点 | 左键 |
-| 双指轻点 | 右键 |
-| 物理按压触控板 | 左键 |
+| 单指移动 | 移动光标 |
+| 单指轻点 | 左键单击 |
+| 双指轻点 | 右键单击 |
+| 双指上下滑 | 垂直滚动 |
+| 物理按压 | 左键单击 |
+| 物理按压 + 拖动 | 拖动 / 框选（选中文本、拖动文件或窗口） |
+| 物理按压后松开并继续移动 | 光标继续跟随 |
 
 ## 原理（为什么需要这个补丁）
 
@@ -49,8 +50,9 @@
    抢走指针后触控板彻底哑火。
 
 补丁做了三件事：识别这类设备、**彻底禁止指针捕获**（含指纹设备排除与「迟到枚举时释放捕获」）、
-把悬停流翻译成绝对定位光标、把触摸流翻译成高分辨率滚动与点击，并用**速度自适应阈值**过滤指针重定位
-（`max(260px, 最近速度 × 4)`，既挡住点按产生的假位移，又不会削掉快速滑动）。
+把悬停流翻译成绝对定位光标、把触摸流翻译成高分辨率滚动与点击，并在物理按键按住时把触摸流当作
+鼠标拖动处理；同时用**速度自适应阈值**过滤指针重定位（`max(260px, 最近速度 × 4)`，既挡住点按产生的
+假位移，又不会削掉快速滑动）。
 
 完整说明见 [IQOO_POGO_TOUCHPAD.md](IQOO_POGO_TOUCHPAD.md)。
 
@@ -79,9 +81,7 @@ gradle :app:assembleNonRootTouchpad
 
 ## 已知问题
 
-- 光标停在画面上下边缘时单指点击，主机光标仍可能跳约 161px。原因是框架点按时把虚拟指针挪到触点
-  （触摸流坐标系比悬停流大 161px）再挪回；当前用速度自适应阈值把多数情况压到不可见，边缘偶发。
-  彻底解法（点按后 120ms 内忽略悬停位移 / 视频矩形坐标系）已记录在文档里，尚未实施。
+- 光标停在画面上下边缘时单指点击，主机光标可能跳约 161px。
 
 ## 授权与致谢
 
@@ -94,13 +94,22 @@ gradle :app:assembleNonRootTouchpad
 ## English
 
 This repository makes the official iQOO Pad5 Pro **pogo keyboard touchpad** work in Moonlight V+
-against a Foundation Sunshine host: single-finger cursor movement, two-finger scrolling,
-tap = left click, two-finger tap = right click, physical click = left click.
+against a Foundation Sunshine host.
+
+| Gesture | Action |
+| --- | --- |
+| One-finger move | Move cursor |
+| One-finger tap | Left click |
+| Two-finger tap | Right click |
+| Two-finger vertical swipe | Vertical scroll |
+| Physical press | Left click |
+| Physical press + drag | Drag / select (text, files, windows) |
+| Release the press and keep moving | Cursor keeps following |
 
 The patch recognises `TOUCHSCREEN|MOUSE` vendor touchpads by name, **hard-vetoes pointer capture**
 while one is attached (the pad stops reporting entirely once captured — and a fingerprint sensor
 exposed as `SOURCE_MOUSE` used to trigger capture), maps the hover stream to an absolutely positioned
-cursor, translates the touch-style stream into high-resolution scrolling, and filters pointer re-seats
-with a speed-adaptive threshold so fast swipes stay fast.
+cursor, translates the touch-style stream into high-resolution scrolling, and treats the contact
+stream with the physical button held as a mouse drag.
 
 GPL-3.0, unofficial, based on Moonlight V+ 12.18-rc7 (`com.limelight.touchpad`).
