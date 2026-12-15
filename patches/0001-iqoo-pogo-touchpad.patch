@@ -1,24 +1,59 @@
 diff --git a/app/src/main/java/com/limelight/CursorServiceManager.kt b/app/src/main/java/com/limelight/CursorServiceManager.kt
-index 6221c79..74ab3a6 100644
+index 6221c79..c4ce737 100644
 --- a/app/src/main/java/com/limelight/CursorServiceManager.kt
 +++ b/app/src/main/java/com/limelight/CursorServiceManager.kt
-@@ -85,6 +85,7 @@ class CursorServiceManager(
+@@ -8,6 +8,8 @@ import android.os.SystemClock
+ import android.util.LruCache
+ import android.view.Gravity
+ import android.view.PointerIcon
++import android.view.View
++import android.view.ViewGroup
+ import android.widget.FrameLayout
+ import com.limelight.binding.input.touch.LocalCursorRenderer
+ import com.limelight.binding.input.touch.RelativeTouchContext
+@@ -85,6 +87,7 @@ class CursorServiceManager(
      private var cursorUpdateTimeout: Runnable? = null
      private var externalDisplayActive = false
      private var hardwareTouchpadPresent = false
-+    private var hardwareTouchpadPointerInVideo = true
++    private var hardwareTouchpadWindowOverlay: CursorView? = null
      private var hardwareTouchpadRenderer: LocalCursorRenderer? = null
      private var lastShapePixels: ByteArray? = null
      private var lastRequestedVisible: Boolean? = null
-@@ -101,6 +102,7 @@ class CursorServiceManager(
-     fun setHardwareTouchpadPresent(present: Boolean) {
+@@ -102,14 +105,21 @@ class CursorServiceManager(
          if (hardwareTouchpadPresent == present) return
          hardwareTouchpadPresent = present
-+        hardwareTouchpadPointerInVideo = true
  
-         if (present && cursorOverlay != null) {
-             val width = streamView.width.takeIf { it > 0 } ?: streamWidth
-@@ -120,6 +122,46 @@ class CursorServiceManager(
+-        if (present && cursorOverlay != null) {
+-            val width = streamView.width.takeIf { it > 0 } ?: streamWidth
+-            val height = streamView.height.takeIf { it > 0 } ?: streamHeight
+-            val renderer = hardwareTouchpadRenderer
+-            if (renderer == null) {
+-                hardwareTouchpadRenderer = LocalCursorRenderer(cursorOverlay, width, height)
+-            } else {
+-                renderer.setViewDimensions(width, height)
++        if (present) {
++            ensureHardwareTouchpadOverlay()
++            val target = hardwareCursorTarget()
++            if (target != null) {
++                val parent = streamView.parent as? View
++                val width = parent?.width?.takeIf { it > 0 }
++                    ?: streamView.width.takeIf { it > 0 } ?: streamWidth
++                val height = parent?.height?.takeIf { it > 0 }
++                    ?: streamView.height.takeIf { it > 0 } ?: streamHeight
++                val renderer = hardwareTouchpadRenderer
++                if (renderer == null) {
++                    hardwareTouchpadRenderer = LocalCursorRenderer(target, width, height)
++                } else {
++                    renderer.setViewDimensions(width, height)
++                }
+             }
+         } else {
+             hardwareTouchpadRenderer?.let {
+@@ -117,17 +127,178 @@ class CursorServiceManager(
+                 it.destroy()
+             }
+             hardwareTouchpadRenderer = null
++            removeHardwareTouchpadOverlay()
          }
  
          refreshCursorMode()
@@ -27,12 +62,54 @@ index 6221c79..74ab3a6 100644
 +        }
 +    }
 +
++    /** The view that draws the pogo touchpad cursor. */
++    private fun hardwareCursorTarget(): CursorView? =
++        hardwareTouchpadWindowOverlay ?: cursorOverlay
++
++    /**
++     * The pogo cursor may travel outside the video into the letterbox, so it
++     * needs a surface covering the whole window. The overlay is composited by
++     * SurfaceFlinger through CursorView, which also keeps it from intercepting
++     * touches.
++     */
++    private fun ensureHardwareTouchpadOverlay() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
++        if (hardwareTouchpadWindowOverlay != null) return
++        val parent = streamView.parent as? ViewGroup ?: return
++        try {
++            val overlay = CursorView(streamView.context)
++            overlay.layoutParams = FrameLayout.LayoutParams(
++                FrameLayout.LayoutParams.MATCH_PARENT,
++                FrameLayout.LayoutParams.MATCH_PARENT
++            )
++            overlay.isClickable = false
++            overlay.isFocusable = false
++            overlay.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ ->
++                if (r - l > 0 && b - t > 0) {
++                    hardwareTouchpadRenderer?.setViewDimensions(r - l, b - t)
++                }
++            }
++            parent.addView(overlay)
++            hardwareTouchpadWindowOverlay = overlay
++            applyTransparentPointer(overlay)
++        } catch (_: Exception) {
++        }
++    }
++
++    private fun removeHardwareTouchpadOverlay() {
++        val overlay = hardwareTouchpadWindowOverlay ?: return
++        hardwareTouchpadWindowOverlay = null
++        try {
++            (overlay.parent as? ViewGroup)?.removeView(overlay)
++        } catch (_: Exception) {
++        }
++    }
++
 +    /**
 +     * Android draws its own pointer for mouse-like devices. With a pogo touchpad
-+     * that pointer follows the raw contact mapping and can travel into the
-+     * letterbox bars, where it splits away from the host cursor drawn inside the
-+     * video. The host cursor is the authoritative one, so the system pointer is
-+     * made invisible while such a pad is attached.
++     * that pointer follows the raw contact mapping, which is unrelated to the
++     * cursor position. The client-drawn cursor is authoritative, so the system
++     * pointer is made invisible everywhere, the letterbox included.
 +     */
 +    private fun hideSystemPointerForTouchpad() {
 +        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
@@ -42,33 +119,100 @@ index 6221c79..74ab3a6 100644
 +        }
 +    }
 +
-+    private fun setTransparentSystemPointer() {
++    private fun applyTransparentPointer(view: View) {
 +        try {
 +            val blank = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
-+            val icon = PointerIcon.create(blank, 0f, 0f)
-+            streamView.pointerIcon = icon
-+            // The overlay sits above the stream view. Without this the pointer
-+            // over the video resolves to the system arrow again.
-+            cursorOverlay?.pointerIcon = icon
++            view.pointerIcon = PointerIcon.create(blank, 0f, 0f)
 +        } catch (_: Exception) {
 +        }
 +    }
 +
-+    /**
-+     * Hides the client-drawn cursor while the raw pointer is in the letterbox,
-+     * where Android's own pointer is shown instead.
-+     */
-+    fun setHardwareTouchpadPointerInVideo(inVideo: Boolean) {
-+        if (hardwareTouchpadPointerInVideo == inVideo) return
-+        hardwareTouchpadPointerInVideo = inVideo
-+        updateRelativeCursorRenderers()
++    private fun setTransparentSystemPointer() {
++        applyTransparentPointer(streamView)
++        cursorOverlay?.let { applyTransparentPointer(it) }
++        hardwareTouchpadWindowOverlay?.let { applyTransparentPointer(it) }
++        // Fallback resolution for the letterbox: views that do not set an icon
++        // inherit this one instead of showing the system arrow.
++        (streamView.parent as? View)?.let { applyTransparentPointer(it) }
++        (streamView.parent as? View)?.findViewById<View>(R.id.backgroundTouchView)?.let {
++            applyTransparentPointer(it)
++        }
++        streamView.rootView?.let { applyTransparentPointer(it) }
++    }
++
++    private fun restoreSystemPointer() {
++        try {
++            (streamView.parent as? View)?.pointerIcon = null
++            (streamView.parent as? View)?.findViewById<View>(R.id.backgroundTouchView)?.pointerIcon = null
++            hardwareTouchpadWindowOverlay?.pointerIcon = null
++            streamView.rootView?.pointerIcon = null
++        } catch (_: Exception) {
++        }
++    }
++
++    /** Converts stream-view coordinates to the coordinate space of the cursor target. */
++    private fun hardwareCursorToRenderer(viewX: Float, viewY: Float): FloatArray {
++        val overlay = hardwareTouchpadWindowOverlay ?: return floatArrayOf(viewX, viewY)
++        val viewLocation = IntArray(2)
++        val overlayLocation = IntArray(2)
++        streamView.getLocationInWindow(viewLocation)
++        overlay.getLocationInWindow(overlayLocation)
++        val viewScaleX = streamView.scaleX.takeIf { it > 0f } ?: 1f
++        val viewScaleY = streamView.scaleY.takeIf { it > 0f } ?: 1f
++        val overlayScaleX = overlay.scaleX.takeIf { it > 0f } ?: 1f
++        val overlayScaleY = overlay.scaleY.takeIf { it > 0f } ?: 1f
++        val windowX = viewLocation[0] + viewX * viewScaleX
++        val windowY = viewLocation[1] + viewY * viewScaleY
++        return floatArrayOf(
++            (windowX - overlayLocation[0]) / overlayScaleX,
++            (windowY - overlayLocation[1]) / overlayScaleY
++        )
++    }
++
++    /** Inverse of [hardwareCursorToRenderer]; returns stream-view coordinates. */
++    private fun hardwareCursorFromRenderer(cursorX: Float, cursorY: Float): FloatArray {
++        val overlay = hardwareTouchpadWindowOverlay ?: return floatArrayOf(cursorX, cursorY)
++        val viewLocation = IntArray(2)
++        val overlayLocation = IntArray(2)
++        streamView.getLocationInWindow(viewLocation)
++        overlay.getLocationInWindow(overlayLocation)
++        val viewScaleX = streamView.scaleX.takeIf { it > 0f } ?: 1f
++        val viewScaleY = streamView.scaleY.takeIf { it > 0f } ?: 1f
++        val overlayScaleX = overlay.scaleX.takeIf { it > 0f } ?: 1f
++        val overlayScaleY = overlay.scaleY.takeIf { it > 0f } ?: 1f
++        val windowX = overlayLocation[0] + cursorX * overlayScaleX
++        val windowY = overlayLocation[1] + cursorY * overlayScaleY
++        return floatArrayOf(
++            (windowX - viewLocation[0]) / viewScaleX,
++            (windowY - viewLocation[1]) / viewScaleY
++        )
      }
  
      fun moveHardwareTouchpadCursor(deltaX: Float, deltaY: Float): FloatArray? {
-@@ -130,6 +172,22 @@ class CursorServiceManager(
-         return renderer.getCursorAbsolutePosition()
-     }
- 
+         noteLocalPointerInput()
+         val renderer = hardwareTouchpadRenderer ?: return null
+         if (!shouldRenderOverlay()) return null
+-        renderer.updateCursorPosition(deltaX, deltaY)
+-        return renderer.getCursorAbsolutePosition()
++        val overlay = hardwareTouchpadWindowOverlay
++        val dx: Float
++        val dy: Float
++        if (overlay != null) {
++            val viewScaleX = streamView.scaleX.takeIf { it > 0f } ?: 1f
++            val viewScaleY = streamView.scaleY.takeIf { it > 0f } ?: 1f
++            val overlayScaleX = overlay.scaleX.takeIf { it > 0f } ?: 1f
++            val overlayScaleY = overlay.scaleY.takeIf { it > 0f } ?: 1f
++            dx = deltaX * viewScaleX / overlayScaleX
++            dy = deltaY * viewScaleY / overlayScaleY
++        } else {
++            dx = deltaX
++            dy = deltaY
++        }
++        renderer.updateCursorPosition(dx, dy)
++        val position = renderer.getCursorAbsolutePosition()
++        return hardwareCursorFromRenderer(position[0], position[1])
++    }
++
 +    /**
 +     * Places the local cursor at an absolute position. Used by touchpads that
 +     * report contacts already mapped onto the display: the finger position *is*
@@ -78,17 +222,50 @@ index 6221c79..74ab3a6 100644
 +    fun placeHardwareTouchpadCursor(x: Float, y: Float): FloatArray? {
 +        noteLocalPointerInput()
 +        val renderer = hardwareTouchpadRenderer ?: return null
-+        // Local rendering is disabled for these pads, so keep the per-sample
-+        // work off the input thread entirely; the caller only needs the value.
 +        if (!shouldRenderOverlay()) return null
-+        renderer.setCursorPosition(x, y)
-+        return renderer.getCursorAbsolutePosition()
-+    }
-+
-     fun initializeLocalCursorRenderers(width: Int, height: Int) {
-         if (cursorOverlay == null) return
++        val target = hardwareCursorToRenderer(x, y)
++        renderer.setCursorPosition(target[0], target[1])
++        val position = renderer.getCursorAbsolutePosition()
++        return hardwareCursorFromRenderer(position[0], position[1])
+     }
  
-@@ -461,7 +519,7 @@ class CursorServiceManager(
+     fun initializeLocalCursorRenderers(width: Int, height: Int) {
+@@ -143,11 +314,24 @@ class CursorServiceManager(
+         }
+ 
+         if (hardwareTouchpadPresent) {
++            val target = hardwareCursorTarget() ?: return
++            val parent = streamView.parent as? View
++            val windowOverlay = hardwareTouchpadWindowOverlay != null
++            val targetWidth = if (windowOverlay) {
++                parent?.width?.takeIf { it > 0 } ?: width
++            } else {
++                width
++            }
++            val targetHeight = if (windowOverlay) {
++                parent?.height?.takeIf { it > 0 } ?: height
++            } else {
++                height
++            }
+             val renderer = hardwareTouchpadRenderer
+             if (renderer == null) {
+-                hardwareTouchpadRenderer = LocalCursorRenderer(cursorOverlay, width, height)
++                hardwareTouchpadRenderer = LocalCursorRenderer(target, targetWidth, targetHeight)
+             } else {
+-                renderer.setViewDimensions(width, height)
++                renderer.setViewDimensions(targetWidth, targetHeight)
+             }
+             setHardwareTouchpadRendererVisible(shouldRenderOverlay())
+         }
+@@ -164,6 +348,7 @@ class CursorServiceManager(
+             it.destroy()
+         }
+         hardwareTouchpadRenderer = null
++        removeHardwareTouchpadOverlay()
+     }
+ 
+     fun refreshCursorMode() {
+@@ -461,7 +646,7 @@ class CursorServiceManager(
      }
  
      private fun scheduleLocalModeIdleTimeout() {
@@ -97,7 +274,7 @@ index 6221c79..74ab3a6 100644
              cancelLocalModeIdleTimeout()
              return
          }
-@@ -479,6 +537,10 @@ class CursorServiceManager(
+@@ -479,6 +664,10 @@ class CursorServiceManager(
              if (!connected || destroyed || !localModeActive) return
              val idle = SystemClock.uptimeMillis() - lastLocalInputUptime
              if (idle >= LOCAL_MODE_IDLE_TIMEOUT_MS) {
@@ -108,7 +285,7 @@ index 6221c79..74ab3a6 100644
                  // The host's own mouse can move while local rendering is active,
                  // but its events never reach us. Let the host draw the cursor
                  // again so that pointer stays visible.
-@@ -502,6 +564,13 @@ class CursorServiceManager(
+@@ -502,6 +691,13 @@ class CursorServiceManager(
          val generation = sessionGeneration.get()
          cursorUpdateTimeout = Runnable {
              if (!connected || !localModeActive || generation != sessionGeneration.get()) return@Runnable
@@ -122,16 +299,7 @@ index 6221c79..74ab3a6 100644
              LimeLog.warning("Cursor: no update received after enabling local mode")
              MoonBridge.setCursorMode(MoonBridge.LI_CURSOR_MODE_VIDEO)
              localModeActive = false
-@@ -529,7 +598,7 @@ class CursorServiceManager(
- 
-     private fun setHardwareTouchpadRendererVisible(visible: Boolean) {
-         hardwareTouchpadRenderer?.let {
--            if (visible) it.show() else it.hide()
-+            if (visible && hardwareTouchpadPointerInVideo) it.show() else it.hide()
-         }
-     }
- 
-@@ -560,6 +629,10 @@ class CursorServiceManager(
+@@ -560,6 +756,10 @@ class CursorServiceManager(
      }
  
      private fun applyCurrentCursorOnUiThread() {
@@ -142,7 +310,7 @@ index 6221c79..74ab3a6 100644
          if (!localModeActive) {
              restoreDefaultCursor()
              return
-@@ -601,6 +674,39 @@ class CursorServiceManager(
+@@ -601,6 +801,40 @@ class CursorServiceManager(
          }
      }
  
@@ -153,9 +321,10 @@ index 6221c79..74ab3a6 100644
 +     */
 +    private fun applyHardwareTouchpadCursor() {
 +        setTransparentSystemPointer()
-+        cursorOverlay?.setDefaultCursorSize(fallbackCursorSizePx())
++        val target = hardwareCursorTarget() ?: return
++        target.setDefaultCursorSize(fallbackCursorSizePx())
 +        if (!localModeActive) {
-+            cursorOverlay?.setHostCursorVisible(false)
++            target.setHostCursorVisible(false)
 +            return
 +        }
 +
@@ -163,13 +332,13 @@ index 6221c79..74ab3a6 100644
 +        val sourceShape = shapeId?.let(cursorCache::get)
 +        if (shapeId != null && sourceShape != null) {
 +            val shape = scaleShapeForView(shapeId, sourceShape)
-+            cursorOverlay?.setCursorBitmap(shape.bitmap, shape.hotspotX, shape.hotspotY)
++            target.setCursorBitmap(shape.bitmap, shape.hotspotX, shape.hotspotY)
 +        } else {
 +            // No shape update from the host: keep drawing the built-in arrow.
-+            cursorOverlay?.resetToDefault()
++            target.resetToDefault()
 +        }
 +        val hostWantsCursor = if (cursorStateKnown) hostCursorVisible else true
-+        cursorOverlay?.setHostCursorVisible(hostWantsCursor)
++        target.setHostCursorVisible(hostWantsCursor)
 +    }
 +
 +    private fun fallbackCursorSizePx(): Int {
@@ -182,31 +351,54 @@ index 6221c79..74ab3a6 100644
      private fun scaleShapeForView(shapeId: Int, source: CursorShape): CursorShape {
          val viewWidth = streamView.width.coerceAtLeast(1)
          val viewHeight = streamView.height.coerceAtLeast(1)
-@@ -644,6 +750,11 @@ class CursorServiceManager(
+@@ -644,6 +878,11 @@ class CursorServiceManager(
      }
  
      private fun showPlaceholderSystemCursor() {
 +        if (hardwareTouchpadPresent) {
 +            setTransparentSystemPointer()
-+            cursorOverlay?.setHostCursorVisible(localModeActive)
++            hardwareCursorTarget()?.setHostCursorVisible(localModeActive)
 +            return
 +        }
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && prefConfig.usesSystemMousePointer) {
              try {
                  streamView.pointerIcon = PointerIcon.getSystemIcon(
-@@ -664,7 +775,10 @@ class CursorServiceManager(
+@@ -664,17 +903,25 @@ class CursorServiceManager(
      private fun restoreDefaultCursor() {
          uiCallback.runOnUi {
              if (!uiCallback.isActivityAlive()) return@runOnUi
 -            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && prefConfig.usesSystemMousePointer) {
+-                try {
+-                    streamView.pointerIcon = PointerIcon.getSystemIcon(
+-                        streamView.context,
+-                        PointerIcon.TYPE_ARROW
+-                    )
+-                } catch (_: Exception) {
 +            if (hardwareTouchpadPresent) {
 +                // Keep Android's pointer hidden for pogo touchpads.
 +                setTransparentSystemPointer()
-+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && prefConfig.usesSystemMousePointer) {
-                 try {
-                     streamView.pointerIcon = PointerIcon.getSystemIcon(
-                         streamView.context,
-@@ -690,6 +804,8 @@ class CursorServiceManager(
++                hardwareCursorTarget()?.setHostCursorVisible(false)
++                hardwareCursorTarget()?.resetToDefault()
++            } else {
++                restoreSystemPointer()
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && prefConfig.usesSystemMousePointer) {
++                    try {
++                        streamView.pointerIcon = PointerIcon.getSystemIcon(
++                            streamView.context,
++                            PointerIcon.TYPE_ARROW
++                        )
++                    } catch (_: Exception) {
++                    }
+                 }
++                cursorOverlay?.setHostCursorVisible(false)
++                cursorOverlay?.resetToDefault()
+             }
+-            cursorOverlay?.setHostCursorVisible(false)
+-            cursorOverlay?.resetToDefault()
+         }
+     }
+ 
+@@ -690,6 +937,8 @@ class CursorServiceManager(
  
      companion object {
          private const val MAX_CURSOR_DIMENSION = 256
@@ -215,7 +407,7 @@ index 6221c79..74ab3a6 100644
          private const val CURSOR_UPDATE_TIMEOUT_MS = 1500L
          private const val LOCAL_MODE_IDLE_TIMEOUT_MS = 2000L
          private const val SOURCE_CURSOR_CACHE_KB = 8 * 1024
-@@ -723,6 +839,11 @@ internal object CursorModePolicy {
+@@ -723,6 +972,11 @@ internal object CursorModePolicy {
          // the saved touchpad preference requests a local overlay on the tablet.
          if (externalDisplayActive) return false
  
@@ -227,7 +419,7 @@ index 6221c79..74ab3a6 100644
          val nativePointer = nativePointerSupported && nativePointerEnabled
          val touchpadOverlay = (touchpadEnabled || hardwareTouchpadPresent) &&
                  localCursorEnabled && hasCursorOverlay
-@@ -737,8 +858,15 @@ internal object CursorModePolicy {
+@@ -737,8 +991,15 @@ internal object CursorModePolicy {
          localCursorEnabled: Boolean,
          nativePointerEnabled: Boolean
      ): Boolean {
@@ -391,7 +583,7 @@ index 550527c..d2d103e 100644
                  continue
              }
 diff --git a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt b/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt
-index ed98bfc..bf6bbba 100644
+index ed98bfc..9f8a8d3 100644
 --- a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt
 +++ b/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt
 @@ -2,9 +2,12 @@ package com.limelight.binding.input.touchpad
@@ -407,7 +599,7 @@ index ed98bfc..bf6bbba 100644
  import com.limelight.binding.input.touch.TouchpadScrollScaler
  import com.limelight.nvstream.NvConnection
  import com.limelight.nvstream.input.MouseButtonPacket
-@@ -35,12 +38,44 @@ internal class HardwareTouchpadHandler(
+@@ -35,12 +38,47 @@ internal class HardwareTouchpadHandler(
      private var lastMoveEventTime = 0L
      private var lastAverageX = 0f
      private var lastAverageY = 0f
@@ -439,6 +631,9 @@ index ed98bfc..bf6bbba 100644
 +    private var vendorBandAppliedY = 0f
 +    private val viewScreenLocation = IntArray(2)
 +    private val windowScreenLocation = IntArray(2)
++    private val vendorBoundsLocation = IntArray(2)
++    private val vendorParentLocation = IntArray(2)
++    private val vendorViewBoundsCache = FloatArray(4)
  
      fun handleMotionEvent(event: MotionEvent, conn: NvConnection?): Boolean {
          if (!NonRootTouchpadHandler.isHardwareTouchpadEvent(event)) {
@@ -452,7 +647,7 @@ index ed98bfc..bf6bbba 100644
          if (!hardwareTouchpadReported) {
              hardwareTouchpadReported = true
              game.cursorServiceManager.setHardwareTouchpadPresent(true)
-@@ -247,6 +282,376 @@ internal class HardwareTouchpadHandler(
+@@ -247,6 +285,398 @@ internal class HardwareTouchpadHandler(
          pressedButtons.clear()
      }
  
@@ -518,7 +713,7 @@ index ed98bfc..bf6bbba 100644
 +            MotionEvent.ACTION_HOVER_EXIT -> {
 +                pointerDeltaTracker.reset()
 +                vendorPtrValid = false
-+                setVendorLocalPointerInVideo(false)
++                vendorLocalPointerInVideo = true
 +            }
 +
 +            MotionEvent.ACTION_DOWN -> {
@@ -658,7 +853,7 @@ index ed98bfc..bf6bbba 100644
 +        val x = (event.rawX - viewScreenLocation[0]) / scaleX
 +        val y = (event.rawY - viewScreenLocation[1]) / scaleY
 +        val inVideo = x >= 0f && x < view.width && y >= 0f && y < view.height
-+        setVendorLocalPointerInVideo(inVideo)
++        vendorLocalPointerInVideo = inVideo
 +        if (!inVideo) {
 +            val now = SystemClock.uptimeMillis()
 +            if (now - vendorBandLogTime >= 1000L) {
@@ -681,12 +876,6 @@ index ed98bfc..bf6bbba 100644
 +                vendorBandAppliedY = 0f
 +            }
 +        }
-+    }
-+
-+    private fun setVendorLocalPointerInVideo(inVideo: Boolean) {
-+        if (vendorLocalPointerInVideo == inVideo) return
-+        vendorLocalPointerInVideo = inVideo
-+        game.cursorServiceManager.setHardwareTouchpadPointerInVideo(inVideo)
 +    }
 +
 +    private fun seedVendorCursor(view: View) {
@@ -784,17 +973,26 @@ index ed98bfc..bf6bbba 100644
 +            vendorBandAppliedX += deltaX
 +            vendorBandAppliedY += deltaY
 +        }
-+        val width = view.width.coerceAtLeast(1)
-+        val height = view.height.coerceAtLeast(1)
 +        val gain = vendorPointerGain()
-+        vendorCursorX = (vendorCursorX + deltaX * gain).coerceIn(0f, (width - 1).toFloat())
-+        vendorCursorY = (vendorCursorY + deltaY * gain).coerceIn(0f, (height - 1).toFloat())
++        // The local cursor may enter the letterbox, so it moves in a space
++        // covering the whole window. Only the packet sent to the host is
++        // clamped to the video rectangle.
++        val bounds = vendorViewBounds(view)
++        vendorCursorX = (vendorCursorX + deltaX * gain).coerceIn(bounds[0], bounds[1])
++        vendorCursorY = (vendorCursorY + deltaY * gain).coerceIn(bounds[2], bounds[3])
 +
 +        val local = game.cursorServiceManager.placeHardwareTouchpadCursor(vendorCursorX, vendorCursorY)
 +        val finalX = local?.get(0) ?: vendorCursorX
 +        val finalY = local?.get(1) ?: vendorCursorY
-+        val shortX = finalX.toInt().toShort()
-+        val shortY = finalY.toInt().toShort()
++        sendVendorCursorPosition(conn, view, finalX, finalY)
++    }
++
++    /** Sends the cursor position inside the video, clamped to its bounds. */
++    private fun sendVendorCursorPosition(conn: NvConnection, view: View, x: Float, y: Float) {
++        val width = view.width.coerceAtLeast(1)
++        val height = view.height.coerceAtLeast(1)
++        val shortX = x.coerceIn(0f, (width - 1).toFloat()).toInt().toShort()
++        val shortY = y.coerceIn(0f, (height - 1).toFloat()).toInt().toShort()
 +        // Sub-pixel movement would otherwise emit an identical packet per
 +        // sample, which only adds uplink work for the host.
 +        if (shortX == vendorLastSentX && shortY == vendorLastSentY) {
@@ -802,12 +1000,31 @@ index ed98bfc..bf6bbba 100644
 +        }
 +        vendorLastSentX = shortX
 +        vendorLastSentY = shortY
-+        conn.sendMousePosition(
-+            shortX,
-+            shortY,
-+            width.toShort(),
-+            height.toShort()
-+        )
++        conn.sendMousePosition(shortX, shortY, width.toShort(), height.toShort())
++    }
++
++    /**
++     * Bounds, in stream-view coordinates, of the whole content window so the
++     * cursor can be drawn over the letterbox.
++     */
++    private fun vendorViewBounds(view: View): FloatArray {
++        val parent = view.parent as? View
++        if (parent == null) {
++            vendorViewBoundsCache[0] = 0f
++            vendorViewBoundsCache[1] = (view.width.coerceAtLeast(1) - 1).toFloat()
++            vendorViewBoundsCache[2] = 0f
++            vendorViewBoundsCache[3] = (view.height.coerceAtLeast(1) - 1).toFloat()
++            return vendorViewBoundsCache
++        }
++        view.getLocationInWindow(vendorBoundsLocation)
++        parent.getLocationInWindow(vendorParentLocation)
++        val scaleX = view.scaleX.takeIf { it > 0f } ?: 1f
++        val scaleY = view.scaleY.takeIf { it > 0f } ?: 1f
++        vendorViewBoundsCache[0] = (vendorParentLocation[0] - vendorBoundsLocation[0]) / scaleX
++        vendorViewBoundsCache[1] = (vendorParentLocation[0] + parent.width - 1 - vendorBoundsLocation[0]) / scaleX
++        vendorViewBoundsCache[2] = (vendorParentLocation[1] - vendorBoundsLocation[1]) / scaleY
++        vendorViewBoundsCache[3] = (vendorParentLocation[1] + parent.height - 1 - vendorBoundsLocation[1]) / scaleY
++        return vendorViewBoundsCache
 +    }
 +
 +    private fun sendVendorScroll(scrollX: Float, scrollY: Float, conn: NvConnection) {
@@ -829,7 +1046,21 @@ index ed98bfc..bf6bbba 100644
      private fun applyOutput(event: MotionEvent, output: HardwareTouchpadMotionClassifier.Output, conn: NvConnection) {
          if (output.scrollX != 0f || output.scrollY != 0f) {
              sendScroll(event, output.scrollX, output.scrollY, conn)
-@@ -479,7 +884,17 @@ internal class HardwareTouchpadHandler(
+@@ -461,12 +891,7 @@ internal class HardwareTouchpadHandler(
+         val position = game.cursorServiceManager.moveHardwareTouchpadCursor(0f, 0f) ?: return
+         val view = game.activeStreamView ?: game.streamView
+         if (view.width > 0 && view.height > 0) {
+-            conn.sendMousePosition(
+-                position[0].toInt().toShort(),
+-                position[1].toInt().toShort(),
+-                view.width.toShort(),
+-                view.height.toShort()
+-            )
++            sendVendorCursorPosition(conn, view, position[0], position[1])
+         }
+     }
+ 
+@@ -479,7 +904,17 @@ internal class HardwareTouchpadHandler(
  
          physicalButtonUsed = true
          if (changed and MotionEvent.BUTTON_PRIMARY != 0) {
@@ -848,7 +1079,7 @@ index ed98bfc..bf6bbba 100644
                  pressButton(conn, MouseButtonPacket.BUTTON_LEFT)
              } else {
                  releaseButton(conn, MouseButtonPacket.BUTTON_LEFT)
-@@ -560,5 +975,37 @@ internal class HardwareTouchpadHandler(
+@@ -560,5 +995,37 @@ internal class HardwareTouchpadHandler(
      private companion object {
          const val TAP_HOLD_MS = 50L
          const val DEFAULT_MOVE_DT_SECONDS = 0.008f
