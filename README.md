@@ -1,10 +1,24 @@
 # iQOO Pad5 Pro 键盘盖触控板适配 / Moonlight V+ for iQOO Pad5 Pro Keyboard
 
-让 **iQOO Pad5 Pro（iPA2575）官方 Pogo 键盘盖的触控板**在 **Moonlight V+ + Foundation Sunshine（基地版）**
-串流里像本地一样用：单指移动光标、双指滚动、单指轻点=左键、双指轻点=右键、物理按压=左键。
+让 **iQOO Pad5 Pro（iPA2575）官方 Pogo 键盘盖的触控板**在 **Moonlight V+ + Foundation Sunshine**
+串流里正常工作：单指移动光标、双指滚动、单指轻点=左键、双指轻点=右键、物理按压=左键，以及完整的
+物理拖动、松键继续和黑边行为。
 
 > 非官方项目。基于 [Moonlight V+](https://github.com/qiin2333/moonlight-vplus)（GPL-3.0）修改，
 > 使用独立的 applicationId `com.limelight.touchpad`，不与任何官方发行版冲突。
+
+## 当前状态：路线 A+
+
+本仓库的 `main` 已更新到 **路线 A+**：
+
+- **官方原生系统指针负责**单指移动、物理点击、按住拖动、松键继续和黑边定位；
+- `PogoGestureInjector` 只补充官方路径缺少的单指轻点、双指轻点和双指滚动；
+- Pogo 不再强迫进入旧的全窗口本地 overlay 光标；
+- 进入上黑边时主机光标下跳约 1cm 的问题已修复并通过实机确认。
+
+> [!NOTE]
+> 路线 A+ 目前只有更新后的源码补丁和文档，**尚未创建 A+ 的 GitHub Release / APK**。
+> Releases 页面现有的最新 v1.3.1 安装包仍是旧的自定义本地光标版本。A+ 可按下面的源码步骤构建。
 
 ## 支持的设备
 
@@ -12,61 +26,70 @@
 | --- | --- |
 | 平板 | iQOO Pad5 Pro（iPA2575），Android 17 / OriginOS，3096×2064 |
 | 键盘盖触控板 | `pogo_touchpad`，`Sources: TOUCHSCREEN \| MOUSE`（0x3002） |
-| 主机 | Foundation Sunshine 基地版（Windows 11） |
-| 客户端基座 | Moonlight V+ `12.18-rc7` + 分支 `feat/hardware-touchpad-local-cursor` |
+| 主机 | Foundation Sunshine（Windows 11） |
+| 客户端基座 | Moonlight V+ `12.18-rc7` + 分支 `feat/hardware-touchpad-local-cursor`（35215ef） |
 
-> 其它「pogo / 键盘盖触控板 + `TOUCHSCREEN|MOUSE` 设备」理论上同样适用（按设备名识别），
-> 但只在上述机型上验证过。
+> 其它「pogo / 键盘盖触控板 + `TOUCHSCREEN|MOUSE` 设备」理论上按设备名识别，但只在上述机型验证过。
 
-## 安装
+## 必要设置
 
-1. 到 [Releases](../../releases) 下载 `MoonlightVPlus-touchpad-iqoo.apk`；
-2. 平板安装后打开「**Moonlight V+ 触控板**」，按常规添加主机 / 配对 / 连接 Desktop；
-3. 「操作方式」五个预设对实体触控板**没有影响**，推荐「原生鼠标指针」（该模式不请求指针捕获）；
-4. 设置 → 触控板里可调「触控板指针速度」与「滚动速度」，**修改后需退出重连串流**。
+路线 A+ 依赖客户端里的原生系统指针模式。安装并连接前请打开 **Moonlight V+ 触控板**：
 
-## 功能
+1. 设置 → **输入** → “主机指针操作模式”选择**外接鼠标 / 原生鼠标指针**类模式（`enableNativeMousePointer=true`）。
+2. 设置 → **输入** → **输入设置** → 打开 **适合远程桌面的鼠标模式**（`absoluteMouseMode=true`）。
+3. 退出当前串流并重新连接，偏好才重新加载。
 
-| 手势 | 功能 |
+本次实测配置为 `usesSystemMousePointer=true`、`enableLocalCursorRendering=true`、
+`enableNativeMousePointer=true`、`optimizeHardwareTouchpad=false`、`absoluteMouseMode=true`。
+官方 V+ 的“适合远程桌面的鼠标模式”也是开启的。若该模式关闭，A+ 的原生指针路径不会工作。
+
+- **“触控板指针速度”滑块不再影响 Pogo A+**。指针速度/加速由主机的系统鼠标设置决定；滚动仍使用客户端
+  “滚动速度”。
+- 修改设置后需要退出并重新连接串流。
+
+## 手势
+
+| 操作 | 结果 |
 | --- | --- |
-| 单指移动 | 移动光标 |
+| 单指移动 | 原生系统指针移动，主机光标跟随 |
 | 单指轻点 | 左键单击 |
 | 双指轻点 | 右键单击 |
 | 双指上下滑 | 垂直滚动 |
 | 物理按压 | 左键单击 |
 | 物理按压 + 拖动 | 拖动 / 框选（选中文本、拖动文件或窗口） |
-| 物理按压后松开并继续移动 | 光标继续跟随 |
+| 物理按压后松开并继续移动 | 光标继续跟随（不抬指的同一次接触） |
+| 移入上/下黑边 | 显示系统箭头，主机光标停在画面边缘，不跳入画面 |
 
-## 原理（为什么需要这个补丁）
+滚动使用高分辨率滚轮。横向滚轮也由客户端发送，但部分主机应用不消费；必要时可用
+**Shift + 双指上下滑**作为横向滚动替代。轻点左键的注入按下时间为 50ms。
 
-这块触控板和常见 `SOURCE_TOUCHPAD` 触控板完全不同：
+## 原理
 
-1. 它**不声明 `SOURCE_TOUCHPAD`**，设备 source 恒为 `0x3002`；
-2. **一旦指针被捕获（pointer capture）就彻底停止上报事件**；
-3. **单指移动 = 悬停流**（`ACTION_HOVER_MOVE` + `AXIS_RELATIVE_X/Y`，带框架加速后的位移）；
-4. **双指手势 = 触摸流**：框架把两指压成「单指拖拽」（`DOWN` → 一串 `MOVE`（`rel=0`）→ `UP`）；
-5. **双指轻点**被框架直接翻译成 `BUTTON_PRESS/RELEASE`；
-6. **`vivo_ts_fp`（屏下指纹）对外暴露成 `KEYBOARD | MOUSE`**，Moonlight V+ 因此认为「有鼠标 → 可以捕获指针」，
-   抢走指针后触控板彻底哑火。
+这块触控板不声明 `SOURCE_TOUCHPAD`，设备 source 恒为 `0x3002`（TOUCHSCREEN|MOUSE），
+并且**一旦被 pointer capture 就会完全停止上报**。路线 A+ 保留了对它的捕获硬否决以及指纹鼠标排除，
+然后把事件按来源分开：
 
-补丁做了三件事：识别这类设备、**彻底禁止指针捕获**（含指纹设备排除与「迟到枚举时释放捕获」）、
-把悬停流翻译成绝对定位光标、把触摸流翻译成高分辨率滚动与点击，并在物理按键按住时把触摸流当作
-鼠标拖动处理；同时用**速度自适应阈值**过滤指针重定位（`max(260px, 最近速度 × 4)`，既挡住点按产生的
-假位移，又不会削掉快速滑动）。
+- **悬停流**（`HOVER_MOVE` + `AXIS_RELATIVE_X/Y`）和带 `BUTTON_PRIMARY` 的物理键接触流交给官方
+  系统指针路径；
+- **无按键的 tap/scroll 接触流**由 `PogoGestureInjector` 独占消费，分别注入左键、右键和高分辨率滚轮；
+  它不发送光标位置，也不绘制光标；
+- 黑边内事件以 raw display 坐标减 StreamView 屏幕起点归一到同一个坐标系，修复顶部跳动。
 
-触控板存在期间客户端会进入本地光标渲染：请求主机隐藏软件光标，按主机下发的光标形状绘制，
-并隐藏 Android 系统指针；1.3.1（Android 12+）把绘制范围扩大到整个窗口，黑边内也由客户端绘制。
+上一版用 `AXIS_RELATIVE` 累加位置、发送绝对光标或绘制本地 overlay 的 Pogo 实现仍留在
+`HardwareTouchpadHandler` 中，但已不再被 Pogo 调用，也没有在本次路线中继续使用。
 
-完整说明见 [IQOO_POGO_TOUCHPAD.md](IQOO_POGO_TOUCHPAD.md)。
+详细的事件表、所有权规则、`PogoGestureInjector` 接口、坐标约定与验证边界见
+[docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md)；使用与构建说明见
+[IQOO_POGO_TOUCHPAD.md](IQOO_POGO_TOUCHPAD.md)。
 
-## 从源码构建
+## 从源码构建 A+
 
 ```bash
 # 1. 取得基座
 git clone -b feat/hardware-touchpad-local-cursor https://github.com/Jeff114514/moonlight-vplus.git
 cd moonlight-vplus
 
-# 2. 应用本补丁
+# 2. 应用本仓库的累计补丁（对应路线 A+ 的最终源码）
 git apply /path/to/patches/0001-iqoo-pogo-touchpad.patch
 
 # 3. 依赖：递归初始化子模块（含嵌套）
@@ -79,44 +102,47 @@ gradle :app:assembleNonRootTouchpad
 # 产物：app/build/outputs/apk/nonRoot/touchpad/app-nonRoot-touchpad.apk
 ```
 
-细节（额外依赖 `moonlight-audio-haptics`、`local.properties`、常见构建坑）见
+补丁基于 `feat/hardware-touchpad-local-cursor` 的 `35215ef`，是累计差异，已包含路线 A+ 与之前所有
+Pogo 修改。构建环境细节（额外依赖 `moonlight-audio-haptics`、子模块、常见坑）见
 [IQOO_POGO_TOUCHPAD.md](IQOO_POGO_TOUCHPAD.md)。
 
-## 已知问题
+## 已验证
 
-- 光标停在画面上下边缘时单指点击，主机光标可能跳约 161px。
-- 双指左右滑的横向滚轮在部分应用（如墨刀画布、Excel）中无响应；横向滚动请用 **Shift + 双指上下滑**。
-- 黑边跨越后的光标位置仍可能与 Android 系统指针基准不同：1.3.1 已把客户端光标绘制扩展到整个窗口，
-  并隐藏系统指针；但客户端光标仍由相对位移累积，不读取系统指针的绝对位置，进出黑边后仍可能回位偏差。
-  后续计划改为“系统指针负责正常移动、物理键拖拽期间临时本地绘制、松键后绝对重新对齐”的混合方案。
+iQOO Pad5 Pro / Android 17 上经过实机逐项确认：单指移动、黑边内正常系统箭头、单指轻点左键、
+双指轻点右键、双指垂直滚动、物理点击、按住拖动、松键继续均正常。修复后进入上黑边不再下跳，
+在上黑边横向滑动回到画面时位置跟随正常，下黑边没有回归。
+
+已知边界：
+
+- 横向滚轮是否生效取决于主机应用或宿主环境；Windows 上可用 Shift + 双指上下滑。
+- “触控板指针速度”仍服务其它输入模式，但不作用于 Pogo A+。
+- 外接显示模式与其它机型未在本次验证范围内。
+- 如果在无按键手势已经开始后才按下物理键，手势旁路从当前事件起交还官方；该极端序列未作为常规用法验证。
+- 旧 `HardwareTouchpadHandler` 的 Pogo overlay/vendor 代码作为死代码保留，以免扰动其它通用触控板路径。
+
+v1.3.1 及更早版本的设计/调参调查记录保留在
+[IQOO_POGO_TOUCHPAD_DIAGNOSIS.md](IQOO_POGO_TOUCHPAD_DIAGNOSIS.md)，该文已标记为历史文档。
 
 ## 授权与致谢
 
 - 本项目遵循 **GPL-3.0**，见 [LICENSE](LICENSE)。补丁衍生于 [Moonlight V+](https://github.com/qiin2333/moonlight-vplus)
   与 [Moonlight](https://github.com/moonlight-stream/moonlight-android)，同样为 GPL-3.0。
-- 触控板事件处理思路参考了 Jeff114514 的 `feat/hardware-touchpad-local-cursor` 实现
-  （本地光标渲染、手势状态机、指针位移跟踪），针对 vivo/iQOO 这类「悬停流 + 触摸流」设备重新实现。
+- 触控板事件处理思路参考了 Jeff114514 的 `feat/hardware-touchpad-local-cursor` 实现，
+  针对 vivo/iQOO 这类「悬停流 + 触摸流」设备重新实现。
 - 主机端推荐配合 [Foundation Sunshine 基地版](https://github.com/AlkaidLab/foundation-sunshine) 使用。
 
 ## English
 
-This repository makes the official iQOO Pad5 Pro **pogo keyboard touchpad** work in Moonlight V+
-against a Foundation Sunshine host.
+This repository contains the patch and documentation for using the official **iQOO Pad5 Pro Pogo keyboard
+touchpad** with Moonlight V+ and Foundation Sunshine. The current branch is **route A+**: the official native
+system pointer path again handles one-finger hover movement and physical-button contact streams, while a small
+`PogoGestureInjector` only adds one-finger tap (left), two-finger tap (right) and two-finger scroll (high-resolution
+wheel packets).
 
-| Gesture | Action |
-| --- | --- |
-| One-finger move | Move cursor |
-| One-finger tap | Left click |
-| Two-finger tap | Right click |
-| Two-finger vertical swipe | Vertical scroll |
-| Physical press | Left click |
-| Physical press + drag | Drag / select (text, files, windows) |
-| Release the press and keep moving | Cursor keeps following |
-
-The patch recognises `TOUCHSCREEN|MOUSE` vendor touchpads by name, **hard-vetoes pointer capture**
-while one is attached (the pad stops reporting entirely once captured — and a fingerprint sensor
-exposed as `SOURCE_MOUSE` used to trigger capture), maps the hover stream to an absolutely positioned
-cursor, translates the touch-style stream into high-resolution scrolling, and treats the contact
-stream with the physical button held as a mouse drag.
+Enable **Remote desktop mouse mode** and the external-mouse / native-mouse mode in the touchpad build, then
+reconnect the stream. The app-level touchpad pointer-speed setting no longer affects Pogo on route A+; use the
+host system mouse settings for pointer speed. The source patch is cumulative and matches route A+; no A+ release
+APK has been published yet. See [docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md) for the event
+ownership contract and interface reference.
 
 GPL-3.0, unofficial, based on Moonlight V+ 12.18-rc7 (`com.limelight.touchpad`).
