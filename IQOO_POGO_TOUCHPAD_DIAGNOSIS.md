@@ -1,5 +1,13 @@
 # iQOO Pad5 Pro 键盘盖触控板 —— 背景、现状问题与修改方案
 
+> [!WARNING]
+> **历史文档 / 已被路线 A+ 取代。** 本文记录的是 v1.3.1 之前的自定义 Pogo overlay、本地绝对定位光标、
+> 速度自适应和 warp 过滤方案。当前 Pogo 已恢复官方原生系统指针路径：单指移动与物理键流交给官方，
+> 仅由 `PogoGestureInjector` 补充轻点与滚动；旧 vendor overlay/vendor handler 不再被 Pogo 调用。本文中的
+> “当前实现”“已修复”“下一步”等措辞只属于当时的版本，不能作为当前状态。当前说明见
+> [IQOO_POGO_TOUCHPAD.md](IQOO_POGO_TOUCHPAD.md)，接口与事件所有权见
+> [docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md)。
+
 > 文档目的：把「这块触控板在 Moonlight V+ 里为什么不能用」「我们改了什么」「现在还剩什么问题、
 > 证据是什么」完整记录下来，便于继续排查或交给别人接手。
 >
@@ -362,4 +370,3 @@ while ($true) { "$((Get-Date).ToString('HH:mm:ss.fff')) $([System.Windows.Forms.
 - **已修复**：「移动后点击跳光标」在 v1.2.0 通过「位置差分 vs `AXIS_RELATIVE` 一致性校验」解决
   （做法见问题 1），实机连续 10 次「移动→停→点击」不再跳动。
 - **下一步**：优先拿 `VSRC` 数据定位问题 2；问题 3 可用「点按后 120–250ms 内忽略悬停位移」缓解。
-
