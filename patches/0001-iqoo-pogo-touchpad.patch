@@ -1,5 +1,5 @@
 diff --git a/app/src/main/java/com/limelight/CursorServiceManager.kt b/app/src/main/java/com/limelight/CursorServiceManager.kt
-index 6221c79..c4ce737 100644
+index 6221c79..1fb2297 100644
 --- a/app/src/main/java/com/limelight/CursorServiceManager.kt
 +++ b/app/src/main/java/com/limelight/CursorServiceManager.kt
 @@ -8,6 +8,8 @@ import android.os.SystemClock
@@ -11,15 +11,16 @@ index 6221c79..c4ce737 100644
  import android.widget.FrameLayout
  import com.limelight.binding.input.touch.LocalCursorRenderer
  import com.limelight.binding.input.touch.RelativeTouchContext
-@@ -85,6 +87,7 @@ class CursorServiceManager(
+@@ -85,6 +87,8 @@ class CursorServiceManager(
      private var cursorUpdateTimeout: Runnable? = null
      private var externalDisplayActive = false
      private var hardwareTouchpadPresent = false
++    private var pogoTouchpadPresent = false
 +    private var hardwareTouchpadWindowOverlay: CursorView? = null
      private var hardwareTouchpadRenderer: LocalCursorRenderer? = null
      private var lastShapePixels: ByteArray? = null
      private var lastRequestedVisible: Boolean? = null
-@@ -102,14 +105,21 @@ class CursorServiceManager(
+@@ -102,14 +106,21 @@ class CursorServiceManager(
          if (hardwareTouchpadPresent == present) return
          hardwareTouchpadPresent = present
  
@@ -49,18 +50,32 @@ index 6221c79..c4ce737 100644
              }
          } else {
              hardwareTouchpadRenderer?.let {
-@@ -117,17 +127,178 @@ class CursorServiceManager(
+@@ -117,17 +128,192 @@ class CursorServiceManager(
                  it.destroy()
              }
              hardwareTouchpadRenderer = null
 +            removeHardwareTouchpadOverlay()
-         }
- 
-         refreshCursorMode()
++        }
++
++        refreshCursorMode()
 +        if (present) {
 +            hideSystemPointerForTouchpad()
-+        }
+         }
 +    }
+ 
++    /**
++     * Route A+ on a vendor Pogo touchpad keeps the real host-rendered cursor in
++     * the video area. Local mode is reserved for touch input and is not allowed
++     * to take over Pogo's system pointer.
++     */
++    fun setPogoTouchpadPresent(present: Boolean) {
++        if (pogoTouchpadPresent == present) return
++        pogoTouchpadPresent = present
+         refreshCursorMode()
+     }
+ 
++    private fun isPogoHostCursorMode(): Boolean =
++        pogoTouchpadPresent && prefConfig.usesSystemMousePointer && !externalDisplayActive
 +
 +    /** The view that draws the pogo touchpad cursor. */
 +    private fun hardwareCursorTarget(): CursorView? =
@@ -186,8 +201,8 @@ index 6221c79..c4ce737 100644
 +            (windowX - viewLocation[0]) / viewScaleX,
 +            (windowY - viewLocation[1]) / viewScaleY
 +        )
-     }
- 
++    }
++
      fun moveHardwareTouchpadCursor(deltaX: Float, deltaY: Float): FloatArray? {
          noteLocalPointerInput()
          val renderer = hardwareTouchpadRenderer ?: return null
@@ -230,7 +245,7 @@ index 6221c79..c4ce737 100644
      }
  
      fun initializeLocalCursorRenderers(width: Int, height: Int) {
-@@ -143,11 +314,24 @@ class CursorServiceManager(
+@@ -143,11 +329,24 @@ class CursorServiceManager(
          }
  
          if (hardwareTouchpadPresent) {
@@ -257,7 +272,7 @@ index 6221c79..c4ce737 100644
              }
              setHardwareTouchpadRendererVisible(shouldRenderOverlay())
          }
-@@ -164,6 +348,7 @@ class CursorServiceManager(
+@@ -164,6 +363,7 @@ class CursorServiceManager(
              it.destroy()
          }
          hardwareTouchpadRenderer = null
@@ -265,7 +280,36 @@ index 6221c79..c4ce737 100644
      }
  
      fun refreshCursorMode() {
-@@ -461,7 +646,7 @@ class CursorServiceManager(
+@@ -172,7 +372,7 @@ class CursorServiceManager(
+         }
+         reconcileCursorMode()
+         updateRelativeCursorRenderers()
+-        if (localModeActive) {
++        if (connected && !destroyed) {
+             postApplyCurrentCursor()
+         }
+     }
+@@ -185,6 +385,9 @@ class CursorServiceManager(
+         sessionGeneration.incrementAndGet()
+         clearCursorState()
+         reconcileCursorMode()
++        if (isPogoHostCursorMode()) {
++            postApplyCurrentCursor()
++        }
+     }
+ 
+     fun onStreamResolutionChanged(width: Int, height: Int) {
+@@ -347,7 +550,8 @@ class CursorServiceManager(
+             hardwareTouchpadPresent = hardwareTouchpadPresent,
+             localCursorEnabled = prefConfig.enableLocalCursorRendering,
+             hasCursorOverlay = cursorOverlay != null,
+-            externalDisplayActive = externalDisplayActive
++            externalDisplayActive = externalDisplayActive,
++            pogoHostCursorMode = pogoTouchpadPresent && prefConfig.usesSystemMousePointer
+         )
+     }
+ 
+@@ -461,7 +665,7 @@ class CursorServiceManager(
      }
  
      private fun scheduleLocalModeIdleTimeout() {
@@ -274,7 +318,7 @@ index 6221c79..c4ce737 100644
              cancelLocalModeIdleTimeout()
              return
          }
-@@ -479,6 +664,10 @@ class CursorServiceManager(
+@@ -479,6 +683,10 @@ class CursorServiceManager(
              if (!connected || destroyed || !localModeActive) return
              val idle = SystemClock.uptimeMillis() - lastLocalInputUptime
              if (idle >= LOCAL_MODE_IDLE_TIMEOUT_MS) {
@@ -285,7 +329,7 @@ index 6221c79..c4ce737 100644
                  // The host's own mouse can move while local rendering is active,
                  // but its events never reach us. Let the host draw the cursor
                  // again so that pointer stays visible.
-@@ -502,6 +691,13 @@ class CursorServiceManager(
+@@ -502,6 +710,13 @@ class CursorServiceManager(
          val generation = sessionGeneration.get()
          cursorUpdateTimeout = Runnable {
              if (!connected || !localModeActive || generation != sessionGeneration.get()) return@Runnable
@@ -299,7 +343,7 @@ index 6221c79..c4ce737 100644
              LimeLog.warning("Cursor: no update received after enabling local mode")
              MoonBridge.setCursorMode(MoonBridge.LI_CURSOR_MODE_VIDEO)
              localModeActive = false
-@@ -560,6 +756,10 @@ class CursorServiceManager(
+@@ -560,6 +775,10 @@ class CursorServiceManager(
      }
  
      private fun applyCurrentCursorOnUiThread() {
@@ -310,7 +354,7 @@ index 6221c79..c4ce737 100644
          if (!localModeActive) {
              restoreDefaultCursor()
              return
-@@ -601,6 +801,40 @@ class CursorServiceManager(
+@@ -601,6 +820,40 @@ class CursorServiceManager(
          }
      }
  
@@ -351,7 +395,7 @@ index 6221c79..c4ce737 100644
      private fun scaleShapeForView(shapeId: Int, source: CursorShape): CursorShape {
          val viewWidth = streamView.width.coerceAtLeast(1)
          val viewHeight = streamView.height.coerceAtLeast(1)
-@@ -644,6 +878,11 @@ class CursorServiceManager(
+@@ -644,6 +897,11 @@ class CursorServiceManager(
      }
  
      private fun showPlaceholderSystemCursor() {
@@ -363,7 +407,7 @@ index 6221c79..c4ce737 100644
          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && prefConfig.usesSystemMousePointer) {
              try {
                  streamView.pointerIcon = PointerIcon.getSystemIcon(
-@@ -664,17 +903,25 @@ class CursorServiceManager(
+@@ -664,17 +922,33 @@ class CursorServiceManager(
      private fun restoreDefaultCursor() {
          uiCallback.runOnUi {
              if (!uiCallback.isActivityAlive()) return@runOnUi
@@ -374,7 +418,15 @@ index 6221c79..c4ce737 100644
 -                        PointerIcon.TYPE_ARROW
 -                    )
 -                } catch (_: Exception) {
-+            if (hardwareTouchpadPresent) {
++            if (isPogoHostCursorMode()) {
++                // The host owns the cursor in the video area. Hide Android's
++                // default pointer there, but leave the non-video views at their
++                // default so the system arrow is visible in top/bottom bars.
++                restoreSystemPointer()
++                applyTransparentPointer(streamView)
++                cursorOverlay?.setHostCursorVisible(false)
++                cursorOverlay?.resetToDefault()
++            } else if (hardwareTouchpadPresent) {
 +                // Keep Android's pointer hidden for pogo touchpads.
 +                setTransparentSystemPointer()
 +                hardwareCursorTarget()?.setHostCursorVisible(false)
@@ -398,7 +450,7 @@ index 6221c79..c4ce737 100644
          }
      }
  
-@@ -690,6 +937,8 @@ class CursorServiceManager(
+@@ -690,6 +964,8 @@ class CursorServiceManager(
  
      companion object {
          private const val MAX_CURSOR_DIMENSION = 256
@@ -407,10 +459,24 @@ index 6221c79..c4ce737 100644
          private const val CURSOR_UPDATE_TIMEOUT_MS = 1500L
          private const val LOCAL_MODE_IDLE_TIMEOUT_MS = 2000L
          private const val SOURCE_CURSOR_CACHE_KB = 8 * 1024
-@@ -723,6 +972,11 @@ internal object CursorModePolicy {
+@@ -715,7 +991,8 @@ internal object CursorModePolicy {
+         hardwareTouchpadPresent: Boolean,
+         localCursorEnabled: Boolean,
+         hasCursorOverlay: Boolean,
+-        externalDisplayActive: Boolean = false
++        externalDisplayActive: Boolean = false,
++        pogoHostCursorMode: Boolean = false
+     ): Boolean {
+         // Android may keep the system pointer on the tablet's input display. A
+         // PointerIcon on the Presentation cannot move it to the video display.
+@@ -723,6 +1000,15 @@ internal object CursorModePolicy {
          // the saved touchpad preference requests a local overlay on the tablet.
          if (externalDisplayActive) return false
  
++        // Route A+: the video cursor is rendered by the host. The local Android
++        // pointer is only shown while the pointer is over the letterbox.
++        if (pogoHostCursorMode) return false
++
 +        // A pogo touchpad moves a client-side cursor with relative deltas and
 +        // mirrors it to the host. The client must draw that cursor itself;
 +        // otherwise the network round trip shows up as visible pointer lag.
@@ -419,7 +485,7 @@ index 6221c79..c4ce737 100644
          val nativePointer = nativePointerSupported && nativePointerEnabled
          val touchpadOverlay = (touchpadEnabled || hardwareTouchpadPresent) &&
                  localCursorEnabled && hasCursorOverlay
-@@ -737,8 +991,15 @@ internal object CursorModePolicy {
+@@ -737,8 +1023,15 @@ internal object CursorModePolicy {
          localCursorEnabled: Boolean,
          nativePointerEnabled: Boolean
      ): Boolean {
@@ -437,6 +503,18 @@ index 6221c79..c4ce737 100644
      }
  }
  
+diff --git a/app/src/main/java/com/limelight/Game.kt b/app/src/main/java/com/limelight/Game.kt
+index 1caea17..7a87e09 100644
+--- a/app/src/main/java/com/limelight/Game.kt
++++ b/app/src/main/java/com/limelight/Game.kt
+@@ -670,6 +670,7 @@ class Game : ThemedComponentActivity(), SurfaceHolder.Callback,
+             }
+         )
+         cursorServiceManager.setHardwareTouchpadPresent(HardwareTouchpadDetector.hasTouchpad())
++        cursorServiceManager.setPogoTouchpadPresent(HardwareTouchpadDetector.hasVendorPogoTouchpad())
+ 
+         streamView.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+             if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
 diff --git a/app/src/main/java/com/limelight/TouchInputHandler.kt b/app/src/main/java/com/limelight/TouchInputHandler.kt
 index 6c3479d..addc410 100644
 --- a/app/src/main/java/com/limelight/TouchInputHandler.kt
@@ -633,6 +711,30 @@ index 8deb748..3b99e59 100644
      fun setViewDimensions(width: Int, height: Int) {
          val newWidth = maxOf(1, width)
          val newHeight = maxOf(1, height)
+diff --git a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadDetector.kt b/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadDetector.kt
+index 550527c..adf50c0 100644
+--- a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadDetector.kt
++++ b/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadDetector.kt
+@@ -19,4 +19,19 @@ internal object HardwareTouchpadDetector {
+         }
+         return false
+     }
++
++    /**
++     * Vendor Pogo-style touchpads use SOURCE_TOUCHSCREEN | SOURCE_MOUSE rather
++     * than SOURCE_TOUCHPAD. They must not be treated as an overlay hardware
++     * touchpad, but their presence selects the A+ host-pointer presentation.
++     */
++    fun hasVendorPogoTouchpad(): Boolean {
++        for (id in InputDevice.getDeviceIds()) {
++            val device = InputDevice.getDevice(id) ?: continue
++            if (NonRootTouchpadHandler.isVendorTouchpadDevice(device)) {
++                return true
++            }
++        }
++        return false
++    }
+ }
 diff --git a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt b/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt
 index ed98bfc..9f8a8d3 100644
 --- a/app/src/main/java/com/limelight/binding/input/touchpad/HardwareTouchpadHandler.kt
@@ -1553,3 +1655,44 @@ index 9cf7f5e..08f3fab 100644
      }
  
      /**
+diff --git a/app/src/test/java/com/limelight/CursorModePolicyTest.kt b/app/src/test/java/com/limelight/CursorModePolicyTest.kt
+index 9a7138f..6639976 100644
+--- a/app/src/test/java/com/limelight/CursorModePolicyTest.kt
++++ b/app/src/test/java/com/limelight/CursorModePolicyTest.kt
+@@ -306,4 +306,36 @@ class CursorModePolicyTest {
+             )
+         )
+     }
++
++    @Test
++    fun `pogo host cursor mode keeps video cursor host-rendered even with local cursor enabled`() {
++        assertFalse(
++            CursorModePolicy.shouldUseLocalMode(
++                nativePointerSupported = true,
++                nativePointerEnabled = true,
++                touchpadEnabled = false,
++                hardwareTouchpadPresent = false,
++                localCursorEnabled = true,
++                hasCursorOverlay = true,
++                externalDisplayActive = false,
++                pogoHostCursorMode = true
++            )
++        )
++    }
++
++    @Test
++    fun `pogo host cursor mode still defers to external display`() {
++        assertFalse(
++            CursorModePolicy.shouldUseLocalMode(
++                nativePointerSupported = true,
++                nativePointerEnabled = true,
++                touchpadEnabled = false,
++                hardwareTouchpadPresent = false,
++                localCursorEnabled = true,
++                hasCursorOverlay = true,
++                externalDisplayActive = true,
++                pogoHostCursorMode = true
++            )
++        )
++    }
+ }
