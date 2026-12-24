@@ -15,6 +15,7 @@
 - `PogoGestureInjector` 只补充官方路径缺少的单指轻点、双指轻点和双指滚动；
 - Pogo 不再强迫进入旧的全窗口本地 overlay 光标；
 - 进入上黑边时主机光标下跳约 1cm 的问题已修复并通过实机确认。
+- 视频区域只显示主机绘制的 PC 小光标；平板本地大箭头只在上、下黑边出现。
 
 > [!NOTE]
 > 路线 A+ 目前只有更新后的源码补丁和文档，**尚未创建 A+ 的 GitHub Release / APK**。
@@ -47,18 +48,22 @@
   “滚动速度”。
 - 修改设置后需要退出并重新连接串流。
 
+检测到 Pogo 触控板且开启系统指针模式时，这一场串流会绕过客户端 local cursor mode：视频区的 PC 小光标
+由主机实际绘制，平板 Android 大箭头在视频区隐藏；进入上、下黑边才显示本地大箭头。停止移动超过 3 秒
+不会让本地大箭头重新出现。
+
 ## 手势
 
 | 操作 | 结果 |
 | --- | --- |
-| 单指移动 | 原生系统指针移动，主机光标跟随 |
+| 单指移动 | 视频区只显示主机 PC 小光标并跟随；平板本地大箭头隐藏 |
 | 单指轻点 | 左键单击 |
 | 双指轻点 | 右键单击 |
 | 双指上下滑 | 垂直滚动 |
 | 物理按压 | 左键单击 |
 | 物理按压 + 拖动 | 拖动 / 框选（选中文本、拖动文件或窗口） |
 | 物理按压后松开并继续移动 | 光标继续跟随（不抬指的同一次接触） |
-| 移入上/下黑边 | 显示系统箭头，主机光标停在画面边缘，不跳入画面 |
+| 移入上/下黑边 | 这时才显示平板本地大箭头；主机光标停在画面边缘，不跳入画面 |
 
 滚动使用高分辨率滚轮。横向滚轮也由客户端发送，但部分主机应用不消费；必要时可用
 **Shift + 双指上下滑**作为横向滚动替代。轻点左键的注入按下时间为 50ms。
@@ -74,6 +79,9 @@
 - **无按键的 tap/scroll 接触流**由 `PogoGestureInjector` 独占消费，分别注入左键、右键和高分辨率滚轮；
   它不发送光标位置，也不绘制光标；
 - 黑边内事件以 raw display 坐标减 StreamView 屏幕起点归一到同一个坐标系，修复顶部跳动。
+- 光标呈现使用独立的 Pogo host-cursor 策略：本场串流不进入 local cursor mode，视频 StreamView 的
+  Android `pointerIcon` 设为透明，而其它视图保持默认，所以本地箭头只在上下黑边出现。从黑边回到视频时
+  视图切换立即隐藏本地箭头，主机光标的实时坐标更新不受影响。
 
 上一版用 `AXIS_RELATIVE` 累加位置、发送绝对光标或绘制本地 overlay 的 Pogo 实现仍留在
 `HardwareTouchpadHandler` 中，但已不再被 Pogo 调用，也没有在本次路线中继续使用。
@@ -108,15 +116,18 @@ Pogo 修改。构建环境细节（额外依赖 `moonlight-audio-haptics`、子�
 
 ## 已验证
 
-iQOO Pad5 Pro / Android 17 上经过实机逐项确认：单指移动、黑边内正常系统箭头、单指轻点左键、
-双指轻点右键、双指垂直滚动、物理点击、按住拖动、松键继续均正常。修复后进入上黑边不再下跳，
-在上黑边横向滑动回到画面时位置跟随正常，下黑边没有回归。
+iQOO Pad5 Pro / Android 17 上经过实机逐项确认：单指移动、单指轻点左键、双指轻点右键、双指垂直滚动、
+物理点击、按住拖动、松键继续均正常。修复后进入上黑边不再下跳，在上黑边横向滑动回到画面时位置跟随
+正常，下黑边没有回归。视频区停止 3 秒以上只留下主机 PC 小光标；上、下黑边显示平板本地大箭头；从黑边
+任意位置返回视频时大箭头立即消失，主机光标出现在正确位置。
 
 已知边界：
 
 - 横向滚轮是否生效取决于主机应用或宿主环境；Windows 上可用 Shift + 双指上下滑。
 - “触控板指针速度”仍服务其它输入模式，但不作用于 Pogo A+。
 - 外接显示模式与其它机型未在本次验证范围内。
+- 检测到 vendor Pogo 且系统指针模式开启时，整场串流会绕过 local cursor mode（同一会话的其它鼠标输入也
+  使用主机光标）；这是让视频区由主机实际绘制小光标的前提。
 - 如果在无按键手势已经开始后才按下物理键，手势旁路从当前事件起交还官方；该极端序列未作为常规用法验证。
 - 旧 `HardwareTouchpadHandler` 的 Pogo overlay/vendor 代码作为死代码保留，以免扰动其它通用触控板路径。
 
@@ -144,5 +155,9 @@ reconnect the stream. The app-level touchpad pointer-speed setting no longer aff
 host system mouse settings for pointer speed. The source patch is cumulative and matches route A+; no A+ release
 APK has been published yet. See [docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md) for the event
 ownership contract and interface reference.
+
+In route A+ the video region shows only the host-rendered PC cursor: local Android pointer rendering is bypassed
+for a Pogo session while the system-pointer mode is enabled. The tablet's large local arrow appears only in the
+top and bottom letterbox bars and disappears immediately when returning to the video.
 
 GPL-3.0, unofficial, based on Moonlight V+ 12.18-rc7 (`com.limelight.touchpad`).

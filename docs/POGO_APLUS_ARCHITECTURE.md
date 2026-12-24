@@ -49,7 +49,8 @@ source 为 `SOURCE_TOUCHSCREEN or SOURCE_MOUSE`（`0x3002`）。
 
 `HardwareTouchpadDetector.hasTouchpad()` 不再把 vendor Pogo 计入需要强制本地 overlay 的硬件触控板；
 `CursorServiceManager.setHardwareTouchpadPresent(true)` 因此不会因 Pogo 被调用。正常系统指针的显示与否由
-现有光标模式设置和 `CursorServiceManager` 决定。
+`CursorServiceManager` 的 A+ 光标呈现策略决定；另外由 `hasVendorPogoTouchpad()` 单独提供 vendor Pogo 存在信号，
+不复用旧的 `hardwareTouchpadPresent`/overlay 路径。
 
 ## 3. 事件所有权
 
@@ -207,14 +208,58 @@ CONFIG usesSystemMousePointer=true enableLocalCursorRendering=true
 - 此模式选择与官方 V+ 的系统指针路径一致；测试时官方 V+ 的“适合远程桌面的鼠标模式”也是开启的。
 - `hardwareTouchpadPointerSpeedPercent` 仍属于其它输入模式（以及旧通用硬件路径）的共享设置；
   A+ 的 Pogo 路径不读取它。要让 Pogo 跟随主机系统指针速度/加速，应调整主机系统设置。
-- `optimizeHardwareTouchpad` 和 `enableLocalCursorRendering` 在本次实测中分别为 false/true；Pogo A+
-  不依赖旧 Pogo overlay 的本地光标渲染分支。
+- `optimizeHardwareTouchpad` 和 `enableLocalCursorRendering` 在本次实测中分别为 false/true；不过 A+ 在
+  检测到 vendor Pogo 且 `usesSystemMousePointer=true` 时会让本场串流绕过 local cursor mode，因此
+  `enableLocalCursorRendering` 不决定 Pogo 的光标由本地绘制。详见 4.5。
+
+### 4.5 光标呈现：视频区主机光标 / 黑边区本地箭头
+
+在加入该策略前，`usesSystemMousePointer=true` 会让 `CursorModePolicy.shouldUseLocalMode()` 返回 true，串流进入
+local cursor mode。但 Pogo 的原生鼠标路径不调用 `noteLocalPointerInput()`，2 秒空闲计时到达后会执行：
+`Cursor: idle, switching back to host cursor` → 请求主机回到 VIDEO 光标模式 → `restoreDefaultCursor()` 把
+StreamView 的 `pointerIcon` 设为 `TYPE_ARROW`。结果主机小光标和平板默认大箭头同时出现。
+
+方案 A 的最终行为：
+
+| 位置 | 可见光标 |
+|---|---|
+| 视频区域内 | 仅主机绘制的 PC 小光标；Android 系统大箭头始终隐藏 |
+| 上/下黑边内 | 平板本地大箭头；主机 PC 小光标停在画面被夹取的边缘 |
+| 从黑边重新进入画面 | 本地大箭头立即消失，主机光标继续按实时坐标更新 |
+
+实现点：
+
+- `HardwareTouchpadDetector.hasVendorPogoTouchpad()` 识别 vendor Pogo 是否存在（与只统计 `SOURCE_TOUCHPAD` 的
+  `hasTouchpad()` 分开）。`Game` 在创建 `CursorServiceManager` 后调用
+  `setPogoTouchpadPresent(hasVendorPogoTouchpad())`。该信号不设置 `hardwareTouchpadPresent`，也不创建 overlay。
+- `CursorModePolicy.shouldUseLocalMode(..., pogoHostCursorMode = true)` 直接返回 false。
+  `CursorServiceManager.shouldUseLocalMode()` 只在 `pogoTouchpadPresent && usesSystemMousePointer` 时传入 true；
+  因此 Pogo A+ 不会请求 `LI_CURSOR_MODE_LOCAL`，主机从头到尾绘制视频区的小光标。
+- `CursorServiceManager.isPogoHostCursorMode()` 判断当前是否处于这个模式（有 vendor Pogo、启用系统指针、未使用
+  外接显示）。`restoreDefaultCursor()` 在该模式下执行：
+  - `restoreSystemPointer()`：把 parent、`backgroundTouchView`、root 等非视频视图的 `pointerIcon` 恢复为默认，
+    使上/下黑边能显示 Android 系统箭头；
+  - `applyTransparentPointer(streamView)`：只在视频 StreamView 上隐藏 Android 默认大箭头；
+  - 隐藏 `cursorOverlay` 的 host cursor。
+- `onConnectionStarted()` 在该模式下调用 `postApplyCurrentCursor()`；`refreshCursorMode()` 对已连接的串流也会
+  应用当前光标状态。这样即使 `localModeActive` 始终为 false，首次连接、布局同步和设置刷新都会把视频区
+  `pointerIcon` 设为透明。
+
+边界与取舍：
+
+- 只要检测到 vendor Pogo 且 `usesSystemMousePointer=true`，**整场串流的 local cursor mode 被绕过**；其它鼠标
+  输入也使用主机绘制光标。`enableLocalCursorRendering` 设置仍保留给非 Pogo 会话/其它输入模式。
+- 未检测到 vendor Pogo、`usesSystemMousePointer=false` 或使用外接显示时，不进入该策略，原有路径不变。
+- 黑边区系统箭头依赖 Android 按当前视图解析 `pointerIcon`；本次实测从上下黑边任意位置返回视频区均能立即
+  隐藏箭头并更新主机光标。
+- 如果物理拖动/其它输入依赖 `cursorOverlay` 的本地绘制，需使用非 Pogo 会话或关闭“适合远程桌面的鼠标模式”。
 
 ## 5. 已验证行为（iQOO Pad5 Pro，Android 17）
 
 | 项目 | 结果 |
 |---|---|
-| 单指悬停移动 | 正常，主机指针与平板系统箭头可见 |
+| 单指悬停移动 | 正常；视频区只显示主机绘制的 PC 小光标，不再叠加本地大箭头 |
+| 视频区停止 3 秒以上 | 仍只有主机小光标，不因 local cursor idle timeout 重新出现大箭头 |
 | 物理按键点击 | 正常 |
 | 物理按住拖动 | 正常 |
 | 松键后不抬指继续移动 | 正常 |
@@ -223,7 +268,8 @@ CONFIG usesSystemMousePointer=true enableLocalCursorRendering=true
 | 双指上下滚动 | 正常，滚动时指针保持不动 |
 | 上黑边进入 / 横向滑动 / 重新进入 | 修复后不再下跳，位置跟随正常 |
 | 下黑边进入 / 重新进入 | 无回归；主机光标保持在画面底边后连续回到画面 |
-| 系统箭头在黑边内 | 可见（未被旧的强制本地 overlay/透明指针覆盖） |
+| 系统箭头在黑边内 | 可见；只有黑边内显示平板本地大箭头 |
+| 从黑边任意位置返回视频区 | 本地大箭头立即隐藏，主机光标及时出现在正确位置 |
 
 主机指针日志对顶部修复的客观验证：修复前进入上黑边时主机 Y 出现 `47 -> 93` 的跳变；修复后到达顶部后保持
 `Y=0`，横向移动期间只改变 X，重新进入画面时才按 `2、4、7…` 连续变化。底部期间主机 Y 保持在底边
@@ -242,7 +288,8 @@ CONFIG usesSystemMousePointer=true enableLocalCursorRendering=true
 
 ## 7. 排查与测试提示
 
-- 先确认使用的是 A+ 版本：串流中只有系统指针正常移动、物理键走官方；不应出现旧的全窗口本地 overlay 光标。
+- 先确认使用的是 A+ 版本：视频区只应出现主机 PC 小光标；平板 Android 大箭头只应在上/下黑边出现，不应出现旧的
+  全窗口本地 overlay 光标。
 - 确认偏好：`usesSystemMousePointer=true`。如果 Pogo 只响应轻点/滚动但没有光标移动，先检查“适合远程桌面的
   鼠标模式”是否开启，以及是否在修改后重新连接。
 - 检查 vendor Pogo 事件是否在进入 `TouchInputHandler` 时被识别：`NonRootTouchpadHandler.isVendorTouchpadEvent()`。
