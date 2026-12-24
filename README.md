@@ -17,9 +17,11 @@
 - 进入上黑边时主机光标下跳约 1cm 的问题已修复并通过实机确认。
 - 视频区域只显示主机绘制的 PC 小光标；平板本地大箭头只在上、下黑边出现。
 
-> [!NOTE]
-> 路线 A+ 目前只有更新后的源码补丁和文档，**尚未创建 A+ 的 GitHub Release / APK**。
-> Releases 页面现有的最新 v1.3.1 安装包仍是旧的自定义本地光标版本。A+ 可按下面的源码步骤构建。
+> [!IMPORTANT]
+> **v1.3.1 之后的路线 A+ 正式版是 [v1.3.2](https://github.com/230201/moonlightforiqoopad5prokeyboard/releases/tag/v1.3.2)（2026-12-24）**。
+> 请到 [Releases](https://github.com/230201/moonlightforiqoopad5prokeyboard/releases) 下载
+> `MoonlightVPlus-touchpad-iqoo.apk`；`com.limelight.touchpad` 可覆盖安装。旧 v1.3.1 仍是
+> 自定义本地 overlay 版本，不再推荐。
 
 ## 支持的设备
 
@@ -152,9 +154,10 @@ wheel packets).
 
 Enable **Remote desktop mouse mode** and the external-mouse / native-mouse mode in the touchpad build, then
 reconnect the stream. The app-level touchpad pointer-speed setting no longer affects Pogo on route A+; use the
-host system mouse settings for pointer speed. The source patch is cumulative and matches route A+; no A+ release
-APK has been published yet. See [docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md) for the event
-ownership contract and interface reference.
+host system mouse settings for pointer speed. The source patch is cumulative and matches route A+. **v1.3.2**
+is the published route A+ APK (`MoonlightVPlus-touchpad-iqoo.apk`). See
+[docs/POGO_APLUS_ARCHITECTURE.md](docs/POGO_APLUS_ARCHITECTURE.md) for the event ownership contract and interface
+reference.
 
 In route A+ the video region shows only the host-rendered PC cursor: local Android pointer rendering is bypassed
 for a Pogo session while the system-pointer mode is enabled. The tablet's large local arrow appears only in the
